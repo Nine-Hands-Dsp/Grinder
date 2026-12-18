@@ -381,13 +381,20 @@ void GrinderProcessor::setCurrentProgram (int i) { if (isPositiveAndBelow (i, ge
 void GrinderProcessor::loadFactoryPreset (int index)
 {
     const auto& fp = factoryPresets()[(size_t) jlimit (0, (int) factoryPresets().size() - 1, index)];
+    // chaque réglage passe directement à sa valeur finale (valeur du preset, sinon valeur par défaut) : jamais
+    // « tout au défaut puis valeurs du preset » (le son pouvait traiter un bloc avec les valeurs intermédiaires)
     for (auto* p : getParameters())
-        if (auto* wp = dynamic_cast<AudioProcessorParameterWithID*> (p))
+        if (auto* wp = dynamic_cast<RangedAudioParameter*> (p))
             if (wp->paramID != "power" && wp->paramID != "os" && wp->paramID != "bypass")
             {
-                p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture();
+                float v = wp->getDefaultValue();
+                for (const auto& kv : fp.values)
+                    if (wp->paramID == kv.first) { v = wp->convertTo0to1 (kv.second); break; }
+                if (std::abs (wp->getValue() - v) > 1.0e-6f)
+                {
+                    wp->beginChangeGesture(); wp->setValueNotifyingHost (v); wp->endChangeGesture();
+                }
             }
-    for (const auto& v : fp.values) setParam (v.first, v.second);
     currentPreset = index;
     presetName = fp.name;
     presetDirty = false;
@@ -440,6 +447,7 @@ void GrinderProcessor::setStateInformation (const void* data, int size)
         if (! t.isValid()) return;
         apvts.replaceState (t);
         uiSizeIdx     = (int) t.getProperty ("uiSize", -1);
+        uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
         glowIdx       = jlimit (0, 3, (int) t.getProperty ("glow", 3));
         currentPreset = (int) t.getProperty ("preset", 0);
         presetName    = t.getProperty ("presetName", "Default").toString();
