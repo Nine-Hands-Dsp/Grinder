@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Grinder VERSION 1.0.7)
+project(Grinder VERSION 1.0.8)
 
 include(FetchContent)
 FetchContent_Declare(JUCE
@@ -20,7 +20,7 @@ juce_add_binary_data(GrinderAssets SOURCES
   fonts/Poppins-Regular.ttf fonts/Poppins-Medium.ttf fonts/Poppins-Bold.ttf)
 
 juce_add_plugin(Grinder
-  COMPANY_NAME "NINE HANDS | DSP"
+  COMPANY_NAME "Nine Hands DSP"
   PLUGIN_MANUFACTURER_CODE Wiga
   PLUGIN_CODE WgGr
   FORMATS VST3
