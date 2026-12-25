@@ -266,7 +266,7 @@ GrinderEditor::GrinderEditor (GrinderProcessor& p)
     powerLevel = proc.pPower->load() > 0.5f ? 1.0f : 0.0f;
 
     setResizable (true, true);
-    // taille de la fenêtre : celle choisie pour elle (enregistrée avec le projet), sinon la taille par défaut
+    // taille de la fenêtre : celle choisie pour elle (le temps de la session), sinon la taille par défaut
     sizeKeeper.open (*this, nhsize::file ("Grinder"), proc.ownSize, { { 60, scaleWidth (0) }, { 75, scaleWidth (1) }, { 100, scaleWidth (2) } },
                      (int) std::round (kRefW * kMaxScale), [this] (int w) { applySize ((float) w / kRefW); }, NineHandsSize::SizeKeeper::byWidth);
     startTimerHz (30);
