@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #include "GrMenu.h"
 #include "WindowMinSize.h"
+#include "NineHandsDefaultSize.h"
 #include "NhRackKnob.h"
 
 class GrinderEditor;
@@ -43,7 +44,7 @@ namespace DsUi
     private:
         GrinderEditor& ed;
         std::unique_ptr<ParameterAttachment> att;
-        float norm = 0.0f, dragStart = 0.0f, shownAngle = 0.0f, prevAngle = 0.0f, blur = 0.0f, blurDir = 1.0f;
+        float norm = 0.0f, dragStart = 0.0f, shownAngle = 0.0f, prevAngle = 0.0f;
         Image face;
         int facePx = 0;
         double lastActive = -100.0;
@@ -97,6 +98,7 @@ private:
     void timerCallback() override;
     void applySize (float scale);
     void setScaleIndex (int idx);
+    static int scaleWidth (int idx);               // largeur de la fenetre a chaque taille du menu
     void useSoftwareRenderer();
     void trackHostWindow();
     void prevNextPreset (int dir);
@@ -145,6 +147,8 @@ private:
     std::unique_ptr<juce::Drawable> logo;
     juce::Image brushed;
     wiga::WindowMinSize hostLock;
+    nhsize::SizeKeeper sizeKeeper;
+    int lastPresetSerial = 0;
     void* lastPeer = nullptr;
     double lastRendererCheck = 0, lastPaint = 0, pendingSince = 0;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -163,7 +167,6 @@ private:
     float grLed[16] {}, thd1 = 0, thdRed = 0, powerLevel = 1, bypassLed = 0, britLed = 0, imageLed = 0;
     float grShown = 0.0f, grHeld = 0.0f;
     double grHeldT = 0.0;
-    int lastPresetSerial = -1;
     double thd1Hold = 0, redHold = 0;
     std::vector<float> lastParamValues;
     int lastGlow = -1;

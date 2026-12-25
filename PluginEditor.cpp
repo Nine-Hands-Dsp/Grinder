@@ -1,5 +1,4 @@
 #include "PluginEditor.h"
-#include "NineHandsDefaultSize.h"
 #include "BinaryData.h"
 #include <random>
 
@@ -160,7 +159,7 @@ void Knob::tick()
 {
     if (std::abs (norm - lastNorm) > 1.0e-6f) { if (lastNorm >= 0.0f) touchPill(); lastNorm = norm; }
     shownAngle = angleOf (norm);
-    if (std::abs (shownAngle - prevAngle) > 1.0e-5f) { prevAngle = shownAngle; repaint(); }   // potard net : aucun flou de mouvement
+    if (std::abs (shownAngle - prevAngle) > 1.0e-5f) { prevAngle = shownAngle; repaint(); }       // toujours net : aucun flou de mouvement
     const int px = jmax (8, (int) std::ceil (2.0f * nhrack::faceRadius (ringRadius()) * Component::getApproximateScaleFactorForComponent (this)));
     if (px != facePx) { facePx = px; face = nhrack::makeAnodisedFace (px); repaint(); }
 }
@@ -171,7 +170,6 @@ void Knob::paint (Graphics& g)
     k.c = centre(); k.ring = ringRadius(); k.angle = shownAngle;
     k.a0 = angleOf (0.0f); k.a1 = angleOf (1.0f); k.from = k.a0;
     k.s = ed.sc(); k.glow = ed.glow(); k.alpha = ed.proc.pPower->load() > 0.5f ? 1.0f : 0.55f;
-    k.blur = 0.0f;
     k.colour = colour; k.face = &face;
     nhrack::paintKnob (g, k);
 }
@@ -288,6 +286,12 @@ void GrinderEditor::applySize (float scale)
     hostLock.setMaximumSize (maxW, maxH);
     scale = jlimit (kDefaultScale, kMaxScale, scale);
     setSize ((int) std::round (kRefW * scale), (int) std::round (kRefH * scale));
+}
+
+int GrinderEditor::scaleWidth (int idx)
+{
+    static const float k[3] = { 0.6f, 0.75f, 1.0f };
+    return (int) std::round (kRefW * k[jlimit (0, 2, idx)]);
 }
 
 void GrinderEditor::setScaleIndex (int idx)
@@ -506,31 +510,28 @@ void GrinderEditor::paintFace (Graphics& g)
         g.setColour (Colour (0xff060708));
         g.fillRoundedRectangle (p, p.getHeight() * 0.5f);
         recessed (g, p, p.getHeight() * 0.5f, s);
-        const bool showSt = statusAlpha > 0.5f;            // jamais les deux textes en même temps
         g.setFont (font (1, 23 * s));
-        if (! showSt)
+        for (int side = 0; side < 2; ++side)
         {
-            const Graphics::ScopedSaveState ss (g);
-            g.setColour (cTextHi);
-            const String name = proc.getPresetName() + (proc.presetDirty.load() ? " *" : "");
-            g.drawFittedText (name, p.reduced (34 * s, 0).toNearestInt(), Justification::centred, 1, 0.6f);
-            for (int side = 0; side < 2; ++side)
-            {
-                const auto r = side == 0 ? pillPrev() : pillNext();
-                const bool hl = hoverZone == (side == 0 ? 1 : 2);
-                Path t;
-                const float cx = r.getCentreX() + (side == 0 ? 3.0f : -3.0f) * s, cy = r.getCentreY(), h = 5.5f * s;
-                if (side == 0) t.addTriangle (cx + h * 0.6f, cy - h, cx + h * 0.6f, cy + h, cx - h * 0.8f, cy);
-                else           t.addTriangle (cx - h * 0.6f, cy - h, cx - h * 0.6f, cy + h, cx + h * 0.8f, cy);
-                g.setColour (hl ? Colours::white : cText.withAlpha (0.6f));
-                g.fillPath (t);
-            }
+            const auto r = side == 0 ? pillPrev() : pillNext();
+            const bool hl = hoverZone == (side == 0 ? 1 : 2);
+            Path t;
+            const float cx = r.getCentreX() + (side == 0 ? 3.0f : -3.0f) * s, cy = r.getCentreY(), h = 5.5f * s;
+            if (side == 0) t.addTriangle (cx + h * 0.6f, cy - h, cx + h * 0.6f, cy + h, cx - h * 0.8f, cy);
+            else           t.addTriangle (cx - h * 0.6f, cy - h, cx - h * 0.6f, cy + h, cx + h * 0.8f, cy);
+            g.setColour (hl ? Colours::white : cText.withAlpha (0.6f));
+            g.fillPath (t);
+        }
+        if (statusAlpha > 0.0f)                                // la ligne d'état remplace le nom entre les flèches, toujours affichées
+        {
+            g.setColour (cAccent.brighter (0.35f));
+            drawStatusText (g, status, p.reduced (34 * s, 0), font (1, 23 * s));
         }
         else
         {
-            const Graphics::ScopedSaveState ss (g);
-            g.setColour (cAccent.brighter (0.35f));
-            drawStatusText (g, status, p.reduced (p.getHeight() * 0.5f, 0), font (1, 23 * s));
+            g.setColour (cTextHi);
+            const String name = proc.getPresetName() + (proc.presetDirty.load() ? " *" : "");
+            g.drawFittedText (name, p.reduced (34 * s, 0).toNearestInt(), Justification::centred, 1, 0.6f);
         }
     }
 
@@ -817,7 +818,7 @@ void GrinderEditor::mouseDown (const MouseEvent& e)
     const int dir = e.mods.isShiftDown() ? -1 : 1;
     if (pill().contains (p))
     {
-        if (statusAlpha > 0.05f) { statusTime = -10.0; return; }
+        statusTime = -10.0;                                    // la ligne d'état ne bloque pas les clics
         if (pillPrev().contains (p)) prevNextPreset (-1);
         else if (pillNext().contains (p)) prevNextPreset (1);
         else
@@ -828,10 +829,11 @@ void GrinderEditor::mouseDown (const MouseEvent& e)
             for (int i = 0; i < (int) fp.size(); ++i)
                 m.addItem (i + 1, fp[(size_t) i].name, true, proc.currentPreset.load() == i && ! proc.presetDirty.load());
             m.addSeparator();
-            m.addItem (900, "Save preset...");
-            m.addItem (901, "Load preset...");
-            m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (pill().toNearestInt())), [this] (int r)
+            m.addItem (900, "Save Preset...");
+            m.addItem (901, "Load Preset...");
+            m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (pill().toNearestInt())), [this, alive = Component::SafePointer<Component> (this)] (int r)
             {
+                if (alive == nullptr) return;
                 if (r >= 1 && r < 900) proc.loadFactoryPreset (r - 1);
                 else if (r == 900) savePreset();
                 else if (r == 901) loadPreset();
@@ -908,7 +910,7 @@ void GrinderEditor::savePreset()
     {
         auto f = fc.getResult();
         if (f == File()) return;
-        f = f.withFileExtension ("grinder");
+        f = NineHandsSettings::withExtension (f, "grinder");
         if (auto xml = proc.savePresetTree().createXml()) xml->writeTo (f);
         proc.setPresetName (f.getFileNameWithoutExtension());
         proc.presetDirty = false; proc.currentPreset = -1;
@@ -945,8 +947,9 @@ void GrinderEditor::showParamMidiMenu (RangedAudioParameter* p)
     m.addItem (1, "MIDI Learn: " + name, true, proc.learnParam.load() == pi);
     m.addItem (2, "Clear MIDI: " + name, cc >= 0);
     m.addItem (3, "Cancel MIDI Learn", proc.learnParam.load() >= 0);
-    m.showMenuAsync (PopupMenu::Options().withMousePosition(), [this, pi] (int r)
+    m.showMenuAsync (PopupMenu::Options().withMousePosition(), [this, pi, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r == 1) proc.learnParam = pi;
         else if (r == 2) proc.clearMidiFor (pi);
         else if (r == 3) proc.learnParam = -1;
@@ -960,7 +963,7 @@ static constexpr int kNumLearn = (int) (sizeof (kLearnIds) / sizeof (kLearnIds[0
 PopupMenu GrinderEditor::buildContextMenu()
 {
     PopupMenu m; m.setLookAndFeel (&menuLnf);
-    GrMenu::addHeader (m, fonts, GrMenu::icoEq, cAccent, "Grinder", "Compressor, limiter, saturator");
+    GrMenu::addHeader (m, fonts, GrMenu::icoEq, cAccent, "Grinder", "Compressor, Limiter, Saturator");
     PopupMenu fact, settings, ratio, hr, midi, size, gl;
     const auto& fp = GrinderProcessor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i) fact.addItem (1 + i, fp[(size_t) i].name, true, proc.currentPreset.load() == i && ! proc.presetDirty.load());
@@ -1013,7 +1016,7 @@ PopupMenu GrinderEditor::buildContextMenu()
 
 void GrinderEditor::showMainMenu()
 {
-    buildContextMenu().showMenuAsync (PopupMenu::Options().withMousePosition(), [this] (int r) { handleMainMenu (r); });
+    buildContextMenu().showMenuAsync (PopupMenu::Options().withMousePosition(), [this, alive = Component::SafePointer<Component> (this)] (int r) { if (alive == nullptr) return; handleMainMenu (r); });
 }
 
 void GrinderEditor::handleMainMenu (int r)
@@ -1083,6 +1086,7 @@ void GrinderEditor::timerCallback()
 {
     const double t = nowS();
     if ((void*) getPeer() != lastPeer || t - lastRendererCheck > 1.0) { useSoftwareRenderer(); trackHostWindow(); }
+    sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (nhsize::openIndex ("Grinder", proc.uiSizeIdx.load(), 3)); }, [this] (int) { setScaleIndex (nhsize::openIndex ("Grinder", proc.uiSizeIdx.load(), 3)); });
     if (pendingSince > 0.0 && t - pendingSince > 1.5 && isShowing())                 // chien de garde
     {
         lastPeer = nullptr; useSoftwareRenderer(); repaint(); pendingSince = 0.0;
@@ -1092,6 +1096,7 @@ void GrinderEditor::timerCallback()
     auto& params = proc.getParameters();
     bool changed = false;
     const String nhStatus0 = status; const double nhStatusT0 = statusTime; const bool nhDirty0 = proc.presetDirty.load(); int nhChanged = 0;
+    const int serial = proc.presetSerial.load(); const bool presetLoaded = serial != lastPresetSerial; lastPresetSerial = serial;
     for (int i = 0; i < params.size() && i < (int) lastParamValues.size(); ++i)
     {
         const float v = params[i]->getValue();
@@ -1100,11 +1105,10 @@ void GrinderEditor::timerCallback()
             lastParamValues[(size_t) i] = v; ++nhChanged;
             showStatus (params[i]->getName (40) + "   " + params[i]->getCurrentValueAsText());
             changed = true;
+            if (auto* wp = dynamic_cast<AudioProcessorParameterWithID*> (params[i])) if (wp->paramID != "power" && wp->paramID != "bypass") proc.presetDirty = true;
         }
     }
-    const int serial = proc.presetSerial.load();
-    if (serial != lastPresetSerial) { lastPresetSerial = serial; nhChanged = 99; }
-    if (nhChanged > 2)   // changement de preset (flèches, menu, A / B, MIDI) : le nom du preset, pas un réglage, ni étoile « modifié »
+    if (nhChanged > 2 || presetLoaded)   // changement de preset (flèches, menu, A / B, MIDI) : le nom du preset, pas un réglage, ni étoile « modifié »
     {
         proc.presetDirty = nhDirty0;
         if (nowS () - nhStatusT0 < 0.15) { status = nhStatus0; statusTime = nhStatusT0; }   // message voulu juste avant (A / B…)
@@ -1150,9 +1154,7 @@ void GrinderEditor::timerCallback()
     }
 
     // fondus : ligne d'état, voyants
-    const float target = (t - statusTime < 2.5) ? 1.0f : 0.0f;
-    // fondu : monte vers 1 pendant un réglage, redescend après 2,5 s ; immobile une fois arrivé (sinon clignotement à 15 Hz)
-    const float na = target;
+    const float na = t - statusTime < 2.5 && status.isNotEmpty() ? 1.0f : 0.0f;       // ligne d'état sans fondu ; ensuite le nom revient, jamais d'écran vide
     if (std::abs (na - statusAlpha) > 0.001f || (na > 0.0f && status != lastStatusDrawn)) { statusAlpha = na; lastStatusDrawn = status; askRepaint (pill().expanded (4).toNearestInt()); }
     auto fade = [] (float& v, bool on) { const float n = on ? jmin (1.0f, v + 0.45f) : jmax (0.0f, v - 0.28f); const bool ch = std::abs (n - v) > 0.001f; v = n; return ch; };
     bool lights = false;

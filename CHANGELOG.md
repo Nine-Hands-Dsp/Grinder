@@ -1,5 +1,13 @@
 # Changelog Grinder
 
+## 1.1.1 (25 déc. 2026)
+- Barre de presets : les flèches ◀ ▶ restent toujours affichées, même pendant un réglage, et un clic agit aussi à ce moment-là.
+- Le menu des presets s'ouvre centré sur la barre.
+- L'écran des presets n'est plus jamais vide.
+- Taille par défaut de la fenêtre : elle est gardée dans tous les cas (projet rouvert, chaîne ou preset rappelé), et les fenêtres déjà ouvertes la suivent.
+- « * » après le nom du preset aussi quand un réglage change par automation ou en MIDI.
+- Menus communs avec une majuscule à chaque mot.
+
 ## 1.1.0 (25 déc. 2026)
 - Suréchantillonnage au choix : Off, 2X ou 4X (clic droit > Settings > Oversampling) ; 4X reste le réglage par défaut et les projets existants gardent leur réglage.
 - INPUT et OUTPUT à 0 coupent complètement le son, et la course sous 1 descend doucement jusqu'au silence.
