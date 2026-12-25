@@ -161,7 +161,9 @@ private:
 
     // lumières
     float grLed[16] {}, thd1 = 0, thdRed = 0, powerLevel = 1, bypassLed = 0, britLed = 0, imageLed = 0;
-    float grShown = 0.0f;
+    float grShown = 0.0f, grHeld = 0.0f;
+    double grHeldT = 0.0;
+    int lastPresetSerial = -1;
     double thd1Hold = 0, redHold = 0;
     std::vector<float> lastParamValues;
     int lastGlow = -1;

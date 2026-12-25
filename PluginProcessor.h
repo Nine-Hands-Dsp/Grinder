@@ -5,7 +5,7 @@
 #include "GrinderDsp.h"
 
 //==============================================================================
-//  Grinder (NINE HANDS | DSP) : compresseur « classic knee » à 8 ratios,
+//  Grinder (NINE HANDS | DSP) : compresseur à genou variable, 8 ratios,
 //  détecteur et modes audio commutables, distorsion harmonique 2 / 3, options Brit et Image Link
 //==============================================================================
 class GrinderProcessor : public juce::AudioProcessor, private juce::Timer
@@ -49,7 +49,7 @@ public:
                        *pLink = nullptr, *pAudioHp = nullptr, *pDist = nullptr, *pBrit = nullptr, *pImage = nullptr, *pOs = nullptr;
 
     //------------------------------------------------------------------ mesures (thread audio -> interface)
-    std::atomic<float> grDb { 0.0f };          // réduction de gain (dB, la plus forte des deux canaux)
+    std::atomic<float> grPeak { -1.0f };       // réduction de gain (dB) : crête accumulée par l'audio, lue avec exchange (-1) par l'interface
     std::atomic<float> thdPct { 0.0f };        // distorsion estimée (%)
     std::atomic<bool>  clipped { false };      // écrêtage de la sortie (bloc courant)
     std::atomic<bool>  monoOut { false };
@@ -59,7 +59,9 @@ public:
     std::atomic<int> glowIdx { 3 };       // 25 / 50 / 75 / 100 %
     std::atomic<int> currentPreset { 0 };
     std::atomic<bool> presetDirty { false };
-    juce::String presetName { "Default" };
+    std::atomic<int> presetSerial { 0 };  // change à chaque chargement de preset (l'interface n'affiche alors ni ligne d'état ni étoile)
+    juce::String getPresetName() const { const juce::SpinLock::ScopedLockType l (presetLock); return presetName; }
+    void setPresetName (const juce::String& n) { const juce::SpinLock::ScopedLockType l (presetLock); presetName = n; }
 
     //------------------------------------------------------------------ presets
     struct FactoryPreset { const char* name; std::vector<std::pair<const char*, float>> values; };
@@ -88,8 +90,8 @@ private:
     int maxBlock = 512;
 
     ds::Channel chan[2];
-    std::unique_ptr<juce::dsp::Oversampling<float>> os;
-    int osLatency = 0, activeLatency = 0, lastOs = -1;
+    std::unique_ptr<juce::dsp::Oversampling<float>> osx[2];   // 2X, 4X
+    int osLat[3] { 0, 0, 0 }, activeLatency = 0, lastOs = -1;
     double osRate = 192000.0;
     void prepareChannels (double rate);
 
@@ -101,6 +103,8 @@ private:
     double sIn = 1, sOut = 1, sMix = 1, sWet = 1;
     double thdAcc = 0.0, sLink = 0.0;
     bool needSnap = true;
+    juce::String presetName { "Default" };
+    juce::SpinLock presetLock;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (GrinderProcessor)
 };

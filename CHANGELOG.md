@@ -1,4 +1,20 @@
-# Grinder - historique des modifications
+# Changelog Grinder
+
+## 1.1.0 (25 déc. 2026)
+- Suréchantillonnage au choix : Off, 2X ou 4X (clic droit > Settings > Oversampling) ; 4X reste le réglage par défaut et les projets existants gardent leur réglage.
+- INPUT et OUTPUT à 0 coupent complètement le son, et la course sous 1 descend doucement jusqu'au silence.
+- Ratio 2:1 : genou encore plus progressif, qui s'élargit avec l'attaque et le relâchement.
+- DIST 3 : un peu d'harmonique 2 en plus de l'harmonique 3, davantage quand le relâchement est court.
+- BRIT : le grain augmente avec l'attaque, comme attendu au-delà de 3.
+- Barre de réduction de gain : plus aucune crête manquée entre deux images, et toujours aucun scintillement.
+- Voyant REDLINE : chaque écrêtage de la sortie allume le voyant, même très court.
+- Ligne d'état : elle remplace le nom du preset sans fondu croisé, puis le nom revient ; noms des réglages avec une majuscule à chaque mot.
+- Changement de preset : le nom s'affiche tout de suite, sans ligne d'état ni étoile « modifié ».
+- Potards nets, sans flou de mouvement.
+- Façade épurée : plus de cadres autour des zones ni de traits de séparation ; nouveau sous-titre.
+- Menus avec une majuscule à chaque mot.
+- Six nouveaux presets : Slow Opto Leveler, Soft Knee Smooth, Fast Peak Grab, Warm Bus Hold, Tape Squeeze 2:1, Room Crusher.
+- Compilation locale sans git (dossier JUCE local, -DJUCE_DIR ou archive zip) avec build_windows.bat et build_macos.sh.
 
 ## 1.0.8 (20 déc. 2026)
 - Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.

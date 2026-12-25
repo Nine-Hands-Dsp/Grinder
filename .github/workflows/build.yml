@@ -44,7 +44,7 @@ jobs:
           name: Grinder-VST3-macOS
           path: out/Grinder-VST3-macOS.zip
 
-  # Release GitHub (tag v<VERSION de CMakeLists>), fichiers à nom fixe : les boutons du README suivent chaque version
+  # Release GitHub (tag v<VERSION de CMakeLists>), fichiers à nom fixe : releases/latest/download/<fichier> suit chaque version
   # Version Windows publiee sans attendre le Mac (Mac de GitHub parfois satures) ;
   # release-mac ajoute ensuite l'archive macOS a la meme Release.
   release:
@@ -65,22 +65,16 @@ jobs:
         run: |
           (cd dist/Grinder-VST3-Windows && zip -r -q "$GITHUB_WORKSPACE/Grinder-VST3-Windows.zip" Grinder.vst3)
           ls -l *.zip
-      - name: Notice
-        run: |
-          # dernière notice du dossier docs/ (hors guide MIDI), publiée sous un nom fixe
-          N=$(ls docs/*.pdf 2>/dev/null | grep -vi midi | sort -V | tail -1 || true)
-          if [ -n "$N" ]; then cp "$N" Grinder-Notice.pdf; fi
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ steps.v.outputs.version }}"
           FILES="Grinder-VST3-Windows.zip"
-          [ -f Grinder-Notice.pdf ] && FILES="$FILES Grinder-Notice.pdf"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber
           else
-            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --latest --title "Grinder $TAG" --notes "Installation : voir le README."
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --latest --title "Grinder $TAG" --notes "Copier Grinder.vst3 dans C:\\Program Files\\Common Files\\VST3 (Windows) ou ~/Library/Audio/Plug-Ins/VST3 (macOS)."
           fi
 
   release-mac:
@@ -102,20 +96,14 @@ jobs:
           (cd dist/Grinder-VST3-Windows && zip -r -q "$GITHUB_WORKSPACE/Grinder-VST3-Windows.zip" Grinder.vst3)
           cp dist/Grinder-VST3-macOS/Grinder-VST3-macOS.zip .
           ls -l *.zip
-      - name: Notice
-        run: |
-          # dernière notice du dossier docs/ (hors guide MIDI), publiée sous un nom fixe
-          N=$(ls docs/*.pdf 2>/dev/null | grep -vi midi | sort -V | tail -1 || true)
-          if [ -n "$N" ]; then cp "$N" Grinder-Notice.pdf; fi
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ steps.v.outputs.version }}"
           FILES="Grinder-VST3-Windows.zip Grinder-VST3-macOS.zip"
-          [ -f Grinder-Notice.pdf ] && FILES="$FILES Grinder-Notice.pdf"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber
           else
-            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --latest --title "Grinder $TAG" --notes "Installation : voir le README."
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --latest --title "Grinder $TAG" --notes "Copier Grinder.vst3 dans C:\\Program Files\\Common Files\\VST3 (Windows) ou ~/Library/Audio/Plug-Ins/VST3 (macOS)."
           fi

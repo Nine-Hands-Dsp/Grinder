@@ -160,13 +160,7 @@ void Knob::tick()
 {
     if (std::abs (norm - lastNorm) > 1.0e-6f) { if (lastNorm >= 0.0f) touchPill(); lastNorm = norm; }
     shownAngle = angleOf (norm);
-    const float step = MathConstants<float>::twoPi / 40.0f;
-    const float t = std::abs (shownAngle - prevAngle) / step;
-    if (std::abs (shownAngle - prevAngle) > 1.0e-5f) blurDir = shownAngle > prevAngle ? -1.0f : 1.0f;
-    prevAngle = shownAngle;
-    const float lvl = jlimit (0.0f, 1.6f, (t - 0.15f) / 0.6f);
-    const float nb = lvl > blur ? lvl : blur * 0.6f;
-    if (std::abs (nb - blur) > 0.002f) { blur = nb < 0.01f ? 0.0f : nb; repaint(); }
+    if (std::abs (shownAngle - prevAngle) > 1.0e-5f) { prevAngle = shownAngle; repaint(); }   // potard net : aucun flou de mouvement
     const int px = jmax (8, (int) std::ceil (2.0f * nhrack::faceRadius (ringRadius()) * Component::getApproximateScaleFactorForComponent (this)));
     if (px != facePx) { facePx = px; face = nhrack::makeAnodisedFace (px); repaint(); }
 }
@@ -177,7 +171,7 @@ void Knob::paint (Graphics& g)
     k.c = centre(); k.ring = ringRadius(); k.angle = shownAngle;
     k.a0 = angleOf (0.0f); k.a1 = angleOf (1.0f); k.from = k.a0;
     k.s = ed.sc(); k.glow = ed.glow(); k.alpha = ed.proc.pPower->load() > 0.5f ? 1.0f : 0.55f;
-    k.blur = blur; k.blurDir = blurDir;
+    k.blur = 0.0f;
     k.colour = colour; k.face = &face;
     nhrack::paintKnob (g, k);
 }
@@ -502,7 +496,7 @@ void GrinderEditor::paintFace (Graphics& g)
     g.drawText ("Grinder", R (80, 20, 300, 46), Justification::centredLeft, false);
     g.setColour (cDim);
     g.setFont (font (1, 12 * s).withExtraKerningFactor (0.12f));
-    g.drawText ("CLASSIC KNEE COMPRESSOR", R (80, 66, 400, 18), Justification::centredLeft, false);
+    g.drawText (String (CharPointer_UTF8 ("COMPRESSOR \xc2\xb7 LIMITER \xc2\xb7 SATURATOR")), R (80, 66, 400, 18), Justification::centredLeft, false);
     if (auto* lg = logo.get())
         lg->drawWithin (g, R (1340, 41, 180, 16), RectanglePlacement::xRight | RectanglePlacement::yMid, 0.92f);
 
@@ -512,12 +506,13 @@ void GrinderEditor::paintFace (Graphics& g)
         g.setColour (Colour (0xff060708));
         g.fillRoundedRectangle (p, p.getHeight() * 0.5f);
         recessed (g, p, p.getHeight() * 0.5f, s);
-        const float a = 1.0f - statusAlpha;
+        const bool showSt = statusAlpha > 0.5f;            // jamais les deux textes en même temps
         g.setFont (font (1, 23 * s));
-        if (a > 0.01f)
+        if (! showSt)
         {
-            g.setColour (cTextHi.withAlpha (a));
-            const String name = proc.presetName + (proc.presetDirty.load() ? " *" : "");
+            const Graphics::ScopedSaveState ss (g);
+            g.setColour (cTextHi);
+            const String name = proc.getPresetName() + (proc.presetDirty.load() ? " *" : "");
             g.drawFittedText (name, p.reduced (34 * s, 0).toNearestInt(), Justification::centred, 1, 0.6f);
             for (int side = 0; side < 2; ++side)
             {
@@ -527,19 +522,19 @@ void GrinderEditor::paintFace (Graphics& g)
                 const float cx = r.getCentreX() + (side == 0 ? 3.0f : -3.0f) * s, cy = r.getCentreY(), h = 5.5f * s;
                 if (side == 0) t.addTriangle (cx + h * 0.6f, cy - h, cx + h * 0.6f, cy + h, cx - h * 0.8f, cy);
                 else           t.addTriangle (cx - h * 0.6f, cy - h, cx - h * 0.6f, cy + h, cx + h * 0.8f, cy);
-                g.setColour ((hl ? Colours::white : cText.withAlpha (0.6f)).withMultipliedAlpha (a));
+                g.setColour (hl ? Colours::white : cText.withAlpha (0.6f));
                 g.fillPath (t);
             }
         }
-        if (statusAlpha > 0.01f)
+        else
         {
-            g.setColour (cAccent.brighter (0.35f).withAlpha (statusAlpha));
+            const Graphics::ScopedSaveState ss (g);
+            g.setColour (cAccent.brighter (0.35f));
             drawStatusText (g, status, p.reduced (p.getHeight() * 0.5f, 0), font (1, 23 * s));
         }
     }
 
     //-------------------------------------------------------------- zone haute : mesure, ratios, commutateurs
-    paintPanel (g, R (70, 108, 1460, 178));
 
     // BYPASS
     paintLed (g, { 144 * s, 160 * s }, 7.0f, cRed, bypassLed);
@@ -559,8 +554,6 @@ void GrinderEditor::paintFace (Graphics& g)
 
     // ratios : 8 voyants (un clic sur un voyant choisit le ratio)
     const int ratio = jlimit (0, 7, (int) proc.pRatio->load());
-    g.setColour (cLine.withAlpha (0.45f));
-    g.drawLine (R (ratioLedX (0) - 26, 213, 0, 0).getX(), 213 * s, R (ratioLedX (7) + 26, 0, 0, 0).getX(), 213 * s, 1.2f * s);
     for (int i = 0; i < 8; ++i)
     {
         const float x = ratioLedX (i);
@@ -620,10 +613,6 @@ void GrinderEditor::paintFace (Graphics& g)
         }
         paintButton (g, audioBtn(), "AUDIO", pressed == 4);
     }
-    // séparations sérigraphiées entre les groupes
-    g.setColour (cLine.withAlpha (0.30f));
-    for (float x : { 214.0f, 1040.0f, 1192.0f, 1350.0f })
-        g.drawLine (x * s, 124 * s, x * s, 270 * s, 1.2f * s);
 
     // POWER
     g.setColour (cText);
@@ -632,7 +621,6 @@ void GrinderEditor::paintFace (Graphics& g)
     paintRocker (g);
 
     //-------------------------------------------------------------- zone basse : potards
-    paintPanel (g, R (70, 300, 1460, 226));
     auto faceAo = [&] (float cx, float cy, float rr)
     {
         // occlusion autour du pied du potard, puis ombre portée douce vers le bas à droite (45°)
@@ -677,9 +665,6 @@ void GrinderEditor::paintFace (Graphics& g)
     g.setColour (cDim);
     g.setFont (font (1, 10.5f * s).withExtraKerningFactor (0.10f));
     g.drawText ("HEADROOM", R (90, 494, 100, 22), Justification::centred, false);
-    g.setColour (cLine.withAlpha (0.30f));
-    g.drawLine (230 * s, 320 * s, 230 * s, 510 * s, 1.2f * s);
-    g.drawLine (1340 * s, 320 * s, 1340 * s, 510 * s, 1.2f * s);
 
     // options (Brit, Image Link)
     g.setColour (cDim);
@@ -838,7 +823,7 @@ void GrinderEditor::mouseDown (const MouseEvent& e)
         else
         {
             PopupMenu m; m.setLookAndFeel (&menuLnf);
-            GrMenu::addHeader (m, fonts, GrMenu::icoPreset, cAccent, "Presets", proc.presetName);
+            GrMenu::addHeader (m, fonts, GrMenu::icoPreset, cAccent, "Presets", proc.getPresetName());
             const auto& fp = GrinderProcessor::factoryPresets();
             for (int i = 0; i < (int) fp.size(); ++i)
                 m.addItem (i + 1, fp[(size_t) i].name, true, proc.currentPreset.load() == i && ! proc.presetDirty.load());
@@ -870,7 +855,7 @@ void GrinderEditor::mouseDown (const MouseEvent& e)
     if (audioHit (2).contains (p)) { setChoice ("dist", (int) proc.pDist->load() == 2 ? 0 : 2); repaint(); return; }
     if (britBtn().contains (p))   { pressed = 5; toggleParam ("brit"); repaint(); return; }
     if (imageBtn().contains (p))  { pressed = 6; toggleParam ("image"); repaint(); return; }
-    if (hrLabel().contains (p))   { setChoice ("hr", 3); showStatus ("HEADROOM   16 dB"); repaint(); return; }   // clic sur « HR » : retour à 16 dB
+    if (hrLabel().contains (p))   { setChoice ("hr", 3); showStatus ("Headroom   16 dB"); repaint(); return; }   // clic sur « HR » : retour à 16 dB
     if (hrRect().contains (p))    { hrDragging = true; hrDragStart = (float) proc.pHr->load(); hrDragAcc = 0; return; }
     if (dryLabel().contains (p))  { proc.setParam ("mix", 0.0f); proc.presetDirty = true; return; }
     if (compLabel().contains (p)) { proc.setParam ("mix", 100.0f); proc.presetDirty = true; return; }
@@ -917,7 +902,7 @@ static File presetFolder()
 
 void GrinderEditor::savePreset()
 {
-    chooser = std::make_unique<FileChooser> ("Save Grinder preset", presetFolder().getChildFile (proc.presetName + ".grinder"), "*.grinder");
+    chooser = std::make_unique<FileChooser> ("Save Grinder preset", presetFolder().getChildFile (proc.getPresetName() + ".grinder"), "*.grinder");
     chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
                           [this] (const FileChooser& fc)
     {
@@ -925,7 +910,7 @@ void GrinderEditor::savePreset()
         if (f == File()) return;
         f = f.withFileExtension ("grinder");
         if (auto xml = proc.savePresetTree().createXml()) xml->writeTo (f);
-        proc.presetName = f.getFileNameWithoutExtension();
+        proc.setPresetName (f.getFileNameWithoutExtension());
         proc.presetDirty = false; proc.currentPreset = -1;
         repaint();
     });
@@ -956,10 +941,10 @@ void GrinderEditor::showParamMidiMenu (RangedAudioParameter* p)
     const int cc = proc.ccForParam (pi);
     const String name = p->getName (40);
     PopupMenu m; m.setLookAndFeel (&menuLnf);
-    GrMenu::addHeader (m, fonts, GrMenu::icoMidi, cAccent, name, cc >= 0 ? "MIDI: CC " + String (cc) : String ("MIDI: not assigned"));
+    GrMenu::addHeader (m, fonts, GrMenu::icoMidi, cAccent, name, cc >= 0 ? "MIDI: CC " + String (cc) : String ("MIDI: Not Assigned"));
     m.addItem (1, "MIDI Learn: " + name, true, proc.learnParam.load() == pi);
     m.addItem (2, "Clear MIDI: " + name, cc >= 0);
-    m.addItem (3, "Cancel MIDI learn", proc.learnParam.load() >= 0);
+    m.addItem (3, "Cancel MIDI Learn", proc.learnParam.load() >= 0);
     m.showMenuAsync (PopupMenu::Options().withMousePosition(), [this, pi] (int r)
     {
         if (r == 1) proc.learnParam = pi;
@@ -975,21 +960,26 @@ static constexpr int kNumLearn = (int) (sizeof (kLearnIds) / sizeof (kLearnIds[0
 PopupMenu GrinderEditor::buildContextMenu()
 {
     PopupMenu m; m.setLookAndFeel (&menuLnf);
-    GrMenu::addHeader (m, fonts, GrMenu::icoEq, cAccent, "Grinder", "Classic knee compressor");
+    GrMenu::addHeader (m, fonts, GrMenu::icoEq, cAccent, "Grinder", "Compressor, limiter, saturator");
     PopupMenu fact, settings, ratio, hr, midi, size, gl;
     const auto& fp = GrinderProcessor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i) fact.addItem (1 + i, fp[(size_t) i].name, true, proc.currentPreset.load() == i && ! proc.presetDirty.load());
-    m.addSubMenu ("Factory presets", fact);
-    m.addItem (90, "Load user preset...");
-    m.addItem (91, "Save user preset...");
+    m.addSubMenu ("Factory Presets", fact);
+    m.addItem (90, "Load User Preset...");
+    m.addItem (91, "Save User Preset...");
     m.addSeparator();
     for (int i = 0; i < 8; ++i) ratio.addItem (150 + i, GrinderProcessor::ratioNames()[i], true, (int) proc.pRatio->load() == i);
     settings.addSubMenu ("Ratio", ratio);
-    for (int i = 0; i < 7; ++i) hr.addItem (160 + i, GrinderProcessor::hrNames()[i] + (i == 3 ? "  (default)" : ""), true, (int) proc.pHr->load() == i);
+    for (int i = 0; i < 7; ++i) hr.addItem (160 + i, GrinderProcessor::hrNames()[i] + (i == 3 ? "  (Default)" : ""), true, (int) proc.pHr->load() == i);
     settings.addSubMenu ("Headroom (HR)", hr);
-    settings.addItem (100, "Oversampling 4x", true, proc.pOs->load() > 0.5f);
-    settings.addItem (101, "Brit mode", true, proc.pBrit->load() > 0.5f);
-    settings.addItem (102, "Image link", true, proc.pImage->load() > 0.5f);
+    {
+        PopupMenu osm;
+        static const char* osn[3] = { "Off", "2X", "4X" };
+        for (int i = 0; i < 3; ++i) osm.addItem (170 + i, String (osn[i]) + (i == 2 ? "  (Default)" : ""), true, (int) proc.pOs->load() == i);
+        settings.addSubMenu ("Oversampling", osm);
+    }
+    settings.addItem (101, "Brit Mode", true, proc.pBrit->load() > 0.5f);
+    settings.addItem (102, "Image Link", true, proc.pImage->load() > 0.5f);
     m.addSubMenu ("Settings", settings);
     m.addSeparator();
     midi.addSectionHeader ("MIDI LEARN");
@@ -997,11 +987,11 @@ PopupMenu GrinderEditor::buildContextMenu()
     {
         const int pi = proc.paramIndexOf (kLearnIds[i]);
         const int cc = proc.ccForParam (pi);
-        midi.addItem (200 + i, "Learn: " + proc.getParameters()[pi]->getName (40) + (cc >= 0 ? "  (CC " + String (cc) + ")" : String ("  (not assigned)")), true, proc.learnParam.load() == pi);
+        midi.addItem (200 + i, "Learn: " + proc.getParameters()[pi]->getName (40) + (cc >= 0 ? "  (CC " + String (cc) + ")" : String ("  (Not Assigned)")), true, proc.learnParam.load() == pi);
     }
     midi.addSeparator();
-    midi.addItem (250, "Cancel MIDI learn", proc.learnParam.load() >= 0);
-    midi.addItem (251, "Clear all MIDI assignments");
+    midi.addItem (250, "Cancel MIDI Learn", proc.learnParam.load() >= 0);
+    midi.addItem (251, "Clear All MIDI Assignments");
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
     static const char* sz[3] = { "60 %", "75 %", "100 %" };
@@ -1010,14 +1000,14 @@ PopupMenu GrinderEditor::buildContextMenu()
     PopupMenu defSizes;
     for (int i = 0; i < 3; ++i)
     {
-        size.addItem (130 + i, String (sz[i]) + (i == defSz ? "  (default)" : ""), true, cur == i);
+        size.addItem (130 + i, String (sz[i]) + (i == defSz ? "  (Default)" : ""), true, cur == i);
         defSizes.addItem (nhsize::idDefault + i, sz[i], true, i == defSz);
     }
     size.addSeparator();
-    size.addSubMenu ("Default size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
-    m.addSubMenu ("Plugin size", size);
-    for (int i = 0; i < 4; ++i) gl.addItem (140 + i, "Glow " + String ((i + 1) * 25) + " %" + (i == 3 ? "  (default)" : ""), true, proc.glowIdx.load() == i);
-    m.addSubMenu ("Glow intensity", gl);
+    size.addSubMenu ("Default Size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
+    m.addSubMenu ("Plugin Size", size);
+    for (int i = 0; i < 4; ++i) gl.addItem (140 + i, "Glow " + String ((i + 1) * 25) + " %" + (i == 3 ? "  (Default)" : ""), true, proc.glowIdx.load() == i);
+    m.addSubMenu ("Glow Intensity", gl);
     return m;
 }
 
@@ -1031,7 +1021,7 @@ void GrinderEditor::handleMainMenu (int r)
     if (r >= 1 && r < 90) proc.loadFactoryPreset (r - 1);
     else if (r == 90) loadPreset();
     else if (r == 91) savePreset();
-    else if (r == 100) toggleParam ("os");
+    else if (r >= 170 && r < 173) setChoice ("os", r - 170);
     else if (r == 101) toggleParam ("brit");
     else if (r == 102) toggleParam ("image");
     else if (r >= 150 && r < 158) setChoice ("ratio", r - 150);
@@ -1041,7 +1031,7 @@ void GrinderEditor::handleMainMenu (int r)
     else if (r == 251) { for (auto& x : proc.ccMap) x = -1; proc.learnParam = -1; }
     else if (r >= 130 && r < 133) { proc.uiSizeIdx = r - 130; setScaleIndex (r - 130); }
     else if (r >= nhsize::idDefault && r < nhsize::idDefault + 3) { nhsize::setDefaultIndex ("Grinder", r - nhsize::idDefault); proc.uiSizeIdx = -1; setScaleIndex (r - nhsize::idDefault); }
-    else if (r >= 140 && r < 144) { proc.glowIdx = r - 140; showStatus ("GLOW  " + String ((r - 139) * 25) + " %"); }
+    else if (r >= 140 && r < 144) { proc.glowIdx = r - 140; showStatus ("Glow   " + String ((r - 139) * 25) + " %"); }
     repaint();
 }
 
@@ -1108,21 +1098,23 @@ void GrinderEditor::timerCallback()
         if (std::abs (v - lastParamValues[(size_t) i]) > 0.0005f)
         {
             lastParamValues[(size_t) i] = v; ++nhChanged;
-            showStatus (params[i]->getName (40).toUpperCase() + "   " + params[i]->getCurrentValueAsText());
+            showStatus (params[i]->getName (40) + "   " + params[i]->getCurrentValueAsText());
             changed = true;
         }
     }
+    const int serial = proc.presetSerial.load();
+    if (serial != lastPresetSerial) { lastPresetSerial = serial; nhChanged = 99; }
     if (nhChanged > 2)   // changement de preset (flèches, menu, A / B, MIDI) : le nom du preset, pas un réglage, ni étoile « modifié »
     {
         proc.presetDirty = nhDirty0;
         if (nowS () - nhStatusT0 < 0.15) { status = nhStatus0; statusTime = nhStatusT0; }   // message voulu juste avant (A / B…)
-        else statusTime = -10.0;
+        else { statusTime = -10.0; statusAlpha = 0.0f; }
     }
     if (changed || proc.glowIdx.load() != lastGlow) { lastGlow = proc.glowIdx.load(); repaint(); }
 
     // MIDI Learn
     const int lp = proc.learnParam.load();
-    if (lp >= 0) showStatus ("MIDI LEARN  " + params[lp]->getName (40));
+    if (lp >= 0) showStatus ("MIDI Learn   " + params[lp]->getName (40));
     const int ll = proc.lastLearnedCc.exchange (-1);
     if (ll >= 0)
     {
@@ -1132,7 +1124,10 @@ void GrinderEditor::timerCallback()
 
     // voyants de réduction de gain : montée immédiate, retombée douce (barre à LED rapide, plus fine que 1 dB)
     {
-        const float gr = proc.grDb.load();
+        const float got = proc.grPeak.exchange (-1.0f);
+        if (got >= 0.0f) { grHeld = got; grHeldT = t; }
+        else if (t - grHeldT > 0.165) grHeld = 0.0f;
+        const float gr = grHeld;
         grShown = gr > grShown ? gr : grShown + (gr - grShown) * 0.35f;
         bool dirty = false;
         for (int i = 0; i < 16; ++i)
@@ -1148,7 +1143,7 @@ void GrinderEditor::timerCallback()
     {
         const float thd = proc.thdPct.load();
         if (thd >= 1.0f) thd1Hold = t + 0.15;
-        if (thd >= 3.0f || proc.clipped.load()) redHold = t + 0.15;
+        if (thd >= 3.0f || proc.clipped.exchange (false)) redHold = t + 0.15;
         const float a1 = t < thd1Hold ? jmin (1.0f, thd1 + 0.5f) : jmax (0.0f, thd1 - 0.25f);
         const float a2 = t < redHold ? jmin (1.0f, thdRed + 0.5f) : jmax (0.0f, thdRed - 0.25f);
         if (std::abs (a1 - thd1) > 0.001f || std::abs (a2 - thdRed) > 0.001f) { thd1 = a1; thdRed = a2; askRepaint (R (900, 120, 40, 70).toNearestInt()); }
@@ -1157,8 +1152,7 @@ void GrinderEditor::timerCallback()
     // fondus : ligne d'état, voyants
     const float target = (t - statusTime < 2.5) ? 1.0f : 0.0f;
     // fondu : monte vers 1 pendant un réglage, redescend après 2,5 s ; immobile une fois arrivé (sinon clignotement à 15 Hz)
-    const float na = target > statusAlpha ? jmin (1.0f, statusAlpha + 0.28f)
-                   : target < statusAlpha ? jmax (0.0f, statusAlpha - 0.11f) : statusAlpha;
+    const float na = target;
     if (std::abs (na - statusAlpha) > 0.001f || (na > 0.0f && status != lastStatusDrawn)) { statusAlpha = na; lastStatusDrawn = status; askRepaint (pill().expanded (4).toNearestInt()); }
     auto fade = [] (float& v, bool on) { const float n = on ? jmin (1.0f, v + 0.45f) : jmax (0.0f, v - 0.28f); const bool ch = std::abs (n - v) > 0.001f; v = n; return ch; };
     bool lights = false;

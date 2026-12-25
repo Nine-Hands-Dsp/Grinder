@@ -101,6 +101,13 @@ int main()
             for (int y = 8; y < 40; ++y) for (int x = 40; x < 380; ++x) { auto c = img.getPixelAt (x, y); const float l = c.getBrightness(); sum += l; if (l > 0.55f) { x0 = jmin (x0, x); x1 = jmax (x1, x); } }
             txt << f << " alpha=" << String (ed->statusAlpha, 2) << " lum=" << String (sum / (32 * 340), 4) << " text=" << x0 << ".." << x1 << " status='" << ed->status << "'\n";
         }
+        // changement de preset : nom tout de suite, ni ligne d'état ni étoile
+        p.loadFactoryPreset (3);
+        for (int k = 0; k < 3; ++k) ed->timerCallback();
+        txt << "apres preset : alpha=" << String (ed->statusAlpha, 2) << " dirty=" << (int) p.presetDirty.load() << " nom='" << p.getPresetName() << "'\n";
+        set (p, "attack", 7.0f); p.presetDirty = true;
+        for (int k = 0; k < 2; ++k) ed->timerCallback();
+        txt << "apres reglage : alpha=" << String (ed->statusAlpha, 2) << " dirty=" << (int) p.presetDirty.load() << " status='" << ed->status << "'\n";
         log.replaceWithText (txt);
         File out = File::getCurrentWorkingDirectory().getChildFile ("flicker_strip.png"); out.deleteFile();
         FileOutputStream os (out); PNGImageFormat png; png.writeImageToStream (strip, os);
@@ -118,7 +125,7 @@ int main()
             p.prepareToPlay (fs, 256);
             auto y = tone (1000, { { 1.5, lev } }, fs);
             run (p, y);
-            std::cout << "  " << (int) lev << ":" << String (p.grDb.load(), 1);
+            std::cout << "  " << (int) lev << ":" << String (p.grPeak.exchange (-1.0f), 1);
         }
         std::cout << "\n";
     }
@@ -134,7 +141,7 @@ int main()
         for (int s0 = 0; s0 < y.getNumSamples(); s0 += 16)
         {
             AudioBuffer<float> blk (y.getArrayOfWritePointers(), 2, s0, jmin (16, y.getNumSamples() - s0));
-            p.processBlock (blk, m); gr.push_back (p.grDb.load());
+            p.processBlock (blk, m); gr.push_back (p.grPeak.exchange (-1.0f));
         }
         const int st = (int) (0.5 * fs / 16);
         const float fin = gr.back();
@@ -153,7 +160,7 @@ int main()
             for (int s0 = 0; s0 < y.getNumSamples(); s0 += 64)
             {
                 AudioBuffer<float> blk (y.getArrayOfWritePointers(), 2, s0, jmin (64, y.getNumSamples() - s0));
-                p.processBlock (blk, m); gr.push_back (p.grDb.load());
+                p.processBlock (blk, m); gr.push_back (p.grPeak.exchange (-1.0f));
             }
             const int st = (int) (2.0 * fs / 64);
             const float g0 = gr[(size_t) st - 1];
@@ -210,7 +217,7 @@ int main()
     std::cout << "== charge CPU : 20 s de bruit stereo a 48 kHz, blocs de 256 ==\n";
     for (int osOn : { 1, 0 })
     {
-        set (p, "os", (float) osOn); set (p, "ratio", 4); set (p, "dist", 2); set (p, "dethp", 1); set (p, "detband", 1);
+        set (p, "os", (float) (osOn * 2)); set (p, "ratio", 4); set (p, "dist", 2); set (p, "dethp", 1); set (p, "detband", 1);
         p.prepareToPlay (fs, 256);
         AudioBuffer<float> y (2, (int) (20 * fs));
         std::mt19937 rng (5); std::normal_distribution<float> nd (0.0f, 0.2f);
@@ -220,7 +227,7 @@ int main()
         const double ms = Time::getMillisecondCounterHiRes() - t0;
         std::cout << "  OS " << (osOn ? "4x" : "off") << " : " << String (ms, 0) << " ms pour 20 s (" << String (ms / 200.0, 2) << " % d'un coeur)\n";
     }
-    set (p, "os", 1); set (p, "dist", 0); set (p, "dethp", 0); set (p, "detband", 0);
+    set (p, "os", 2); set (p, "dist", 0); set (p, "dethp", 0); set (p, "detband", 0);
 
     //------------------------------------------------------------------ captures
     {

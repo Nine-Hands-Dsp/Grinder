@@ -53,7 +53,7 @@ AudioProcessorValueTreeState::ParameterLayout GrinderProcessor::createLayout()
     add (std::make_unique<C> (ParameterID { "dist", 1 }, "Distortion", StringArray { "Off", "Dist 2", "Dist 3" }, 0));
     add (std::make_unique<B> (ParameterID { "brit", 1 }, "Brit Mode", false, BA().withStringFromValueFunction (onOff)));
     add (std::make_unique<B> (ParameterID { "image", 1 }, "Image Link", false, BA().withStringFromValueFunction (onOff)));
-    add (std::make_unique<B> (ParameterID { "os", 1 }, "Oversampling 4x", true, BA().withStringFromValueFunction (onOff)));
+    add (std::make_unique<C> (ParameterID { "os", 1 }, "Oversampling", StringArray { "Off", "2X", "4X" }, 2));
     return l;
 }
 
@@ -105,20 +105,24 @@ void GrinderProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sr = sampleRate;
     maxBlock = jmax (64, samplesPerBlock);
-    os = std::make_unique<dsp::Oversampling<float>> (2, 2, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
-    os->initProcessing ((size_t) maxBlock);
-    osLatency = (int) std::round (os->getLatencyInSamples());
-    lastOs = pOs->load() > 0.5f ? 1 : 0;
-    prepareChannels (lastOs ? sr * 4.0 : sr);
+    for (int k = 0; k < 2; ++k)
+    {
+        osx[k] = std::make_unique<dsp::Oversampling<float>> (2, (size_t) (k + 1), dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+        osx[k]->initProcessing ((size_t) maxBlock);
+        osLat[k + 1] = (int) std::round (osx[k]->getLatencyInSamples());
+    }
+    osLat[0] = 0;
+    lastOs = jlimit (0, 2, (int) pOs->load());
+    prepareChannels (sr * (double) (1 << lastOs));
     needSnap = true;
-    activeLatency = lastOs ? osLatency : 0;
+    activeLatency = osLat[lastOs];
     setLatencySamples (activeLatency);
 
-    dryDelay.setSize (2, osLatency + maxBlock + 16); dryDelay.clear(); dryPos = 0;
+    dryDelay.setSize (2, jmax (osLat[1], osLat[2]) + maxBlock + 16); dryDelay.clear(); dryPos = 0;
     dryBuf.setSize (2, maxBlock);
     wetBuf.setSize (2, maxBlock);
-    sIn = ds::dbToGain (ds::inputDb (pInput->load()));
-    sOut = ds::dbToGain (ds::outputDb (pOutput->load()));
+    sIn = ds::inputGain (pInput->load());
+    sOut = ds::outputGain (pOutput->load());
     sMix = pMix->load() * 0.01;
     sWet = (pPower->load() > 0.5f && pBypass->load() < 0.5f) ? 1.0 : 0.0;
     fadeIn = 0;
@@ -168,17 +172,18 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     }
 
     //-------------------------------------------------------------- suréchantillonnage on/off
-    const bool osOn = pOs->load() > 0.5f;
-    if ((osOn ? 1 : 0) != lastOs)
+    const int osMode = jlimit (0, 2, (int) pOs->load());       // 0 Off, 1 2X, 2 4X
+    if (osMode != lastOs)
     {
-        lastOs = osOn ? 1 : 0;
-        prepareChannels (osOn ? sr * 4.0 : sr);
+        lastOs = osMode;
+        prepareChannels (sr * (double) (1 << osMode));
         needSnap = true;
-        if (os != nullptr) os->reset();
-        activeLatency = osOn ? osLatency : 0;
+        for (auto& o : osx) if (o != nullptr) o->reset();
+        activeLatency = osLat[osMode];
         dryDelay.clear();
         fadeIn = (int) (0.03 * sr);
     }
+    auto* os = osMode > 0 ? osx[osMode - 1].get() : nullptr;
 
     //-------------------------------------------------------------- réglages du bloc
     ds::Params p;
@@ -198,7 +203,7 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 
     // seuil du détecteur (dB, niveau interne après INPUT) ; Link sans second appareil le fait descendre
     const double thresh = -14.0 - (p.deadPatch ? 6.0 : 0.0);
-    const double coreRate = osOn ? sr * 4.0 : sr;
+    const double coreRate = sr * (double) (1 << osMode);
     ds::Block blkP;
     blkP.make (p, coreRate, thresh);           // marge interne : plafond des étages non linéaires à (32 - HR) dB au-dessus de 0 dBFS
     if (needSnap) { for (auto& c : chan) c.snapTo (blkP); sLink = p.link ? 1.0 : 0.0; needSnap = false; }
@@ -211,7 +216,7 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 
     //-------------------------------------------------------------- gain d'entrée (avant suréchantillonnage, lissé)
     const double aS = ds::coef (0.02, sr);
-    const double inT = ds::dbToGain (ds::inputDb (pInput->load()));
+    const double inT = ds::inputGain (pInput->load());
     for (int i = 0; i < n; ++i)
     {
         sIn += (inT - sIn) * aS;
@@ -221,7 +226,7 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 
     //-------------------------------------------------------------- compresseur + étage de sortie (dans le suréchantillonnage)
     double sigE = 1.0e-12, errE = 0.0, grMax = 0.0;
-    const double outT = ds::dbToGain (ds::outputDb (pOutput->load()));
+    const double outT = ds::outputGain (pOutput->load());
     const double aO = ds::coef (0.02, coreRate);
     auto runCore = [&] (float* const* d, int len)
     {
@@ -246,7 +251,7 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             sOut += (outT - sOut) * aO;
             for (int ch = 0; ch < nc; ++ch)
             {
-                const double y = chan[ch].audioModes (x[ch] * g[ch], e) * sOut;
+                const double y = chan[ch].audioModes (x[ch] * g[ch], blkP, e) * sOut;
                 const double c = chan[ch].ceil;
                 const double z = ds::softClip (y, 1.0 / c, c, 0.02);       // étage de sortie
                 e += (z - y) * (z - y);
@@ -257,7 +262,7 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             grMax = jmax (grMax, chan[0].gr, nc > 1 ? chan[1].gr : 0.0);
         }
     };
-    if (osOn && os != nullptr)
+    if (os != nullptr)
     {
         dsp::AudioBlock<float> blk (wetBuf.getArrayOfWritePointers(), 2, (size_t) n);
         auto up = os->processSamplesUp (blk);
@@ -271,7 +276,11 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         runCore (ptr, n);
     }
     if (nc == 1) wetBuf.copyFrom (1, 0, wetBuf, 0, 0, n);
-    grDb = power ? (float) grMax : 0.0f;
+    {
+        const float v = power ? (float) grMax : 0.0f;
+        float cur = grPeak.load();
+        while (v > cur && ! grPeak.compare_exchange_weak (cur, v)) {}
+    }
     // distorsion estimée (écart non linéaire / signal), lissée sur ~150 ms
     const double thd = std::sqrt (errE / sigE) * 100.0;
     thdAcc += (thd - thdAcc) * ds::coef (0.15, sr / n);
@@ -298,7 +307,7 @@ void GrinderProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         }
         dryPos = (dryPos + 1) % D;
     }
-    clipped = clip && power;
+    if (clip && power) clipped = true;          // remis à zéro par l'interface quand elle l'a vu
 }
 
 //==============================================================================
@@ -313,7 +322,7 @@ void GrinderProcessor::timerCallback()
             p->setValueNotifyingHost (pendingValue[i].load());
             p->endChangeGesture();
         }
-    const int lat = pOs->load() > 0.5f ? osLatency : 0;
+    const int lat = osLat[jlimit (0, 2, (int) pOs->load())];
     if (lat != getLatencySamples()) setLatencySamples (lat);
     monoOut = getTotalNumOutputChannels() < 2;
 }
@@ -370,6 +379,12 @@ const std::vector<GrinderProcessor::FactoryPreset>& GrinderProcessor::factoryPre
         { "Mix Bus Glue 2:1",     { { "ratio", 1 }, { "input", 5.2f }, { "attack", 7 }, { "release", 4 }, { "dethp", 1 }, { "link", 1 }, { "image", 1 }, { "output", 5.2f } } },
         { "Tape Color 1:1",       { { "ratio", 0 }, { "input", 6.5f }, { "dist", 2 }, { "hr", 5 }, { "output", 4.3f } } },
         { "Tube Color 1:1",       { { "ratio", 0 }, { "input", 6.5f }, { "dist", 1 }, { "hr", 5 }, { "output", 4.4f } } },
+        { "Slow Opto Leveler",    { { "ratio", 5 }, { "input", 6.2f }, { "attack", 10 }, { "release", 0 }, { "dethp", 1 }, { "output", 6.0f } } },
+        { "Soft Knee Smooth",     { { "ratio", 3 }, { "input", 5.6f }, { "attack", 9 }, { "release", 2 }, { "output", 5.5f } } },
+        { "Fast Peak Grab",       { { "ratio", 4 }, { "input", 6.0f }, { "attack", 2 }, { "release", 4 }, { "output", 5.6f } } },
+        { "Warm Bus Hold",        { { "ratio", 4 }, { "input", 5.6f }, { "attack", 4 }, { "release", 4 }, { "link", 1 }, { "output", 5.4f } } },
+        { "Tape Squeeze 2:1",     { { "ratio", 1 }, { "input", 5.4f }, { "attack", 5 }, { "release", 5 }, { "dist", 2 }, { "output", 5.2f } } },
+        { "Room Crusher",         { { "ratio", 7 }, { "input", 7.8f }, { "attack", 4.5f }, { "release", 2.5f }, { "output", 6.0f } } },
     };
     return p;
 }
@@ -396,8 +411,9 @@ void GrinderProcessor::loadFactoryPreset (int index)
                 }
             }
     currentPreset = index;
-    presetName = fp.name;
+    setPresetName (fp.name);
     presetDirty = false;
+    ++presetSerial;
 }
 
 ValueTree GrinderProcessor::savePresetTree() const
@@ -416,7 +432,8 @@ void GrinderProcessor::loadPresetTree (const ValueTree& t, const String& name)
         if (auto* wp = dynamic_cast<AudioProcessorParameterWithID*> (p))
             if (t.hasProperty (wp->paramID))
                 p->setValueNotifyingHost ((float) t[wp->paramID]);
-    presetName = name;
+    setPresetName (name);
+    ++presetSerial;
     currentPreset = -1;
     presetDirty = false;
 }
@@ -428,7 +445,7 @@ void GrinderProcessor::getStateInformation (MemoryBlock& dest)
     state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
     state.setProperty ("glow", glowIdx.load(), nullptr);
     state.setProperty ("preset", currentPreset.load(), nullptr);
-    state.setProperty ("presetName", presetName, nullptr);
+    state.setProperty ("presetName", getPresetName(), nullptr);
     state.setProperty ("presetDirty", presetDirty.load(), nullptr);
     String map;
     for (int c = 0; c < 128; ++c)
@@ -450,7 +467,8 @@ void GrinderProcessor::setStateInformation (const void* data, int size)
         uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
         glowIdx       = jlimit (0, 3, (int) t.getProperty ("glow", 3));
         currentPreset = (int) t.getProperty ("preset", 0);
-        presetName    = t.getProperty ("presetName", "Default").toString();
+        setPresetName (t.getProperty ("presetName", "Default").toString());
+        ++presetSerial;
         presetDirty   = (bool) t.getProperty ("presetDirty", false);
         for (auto& x : ccMap) x = -1;
         for (auto& e : StringArray::fromTokens (t.getProperty ("midiMap").toString(), ";", ""))

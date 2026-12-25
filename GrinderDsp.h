@@ -3,7 +3,7 @@
 #include <algorithm>
 
 //==============================================================================
-//  Grinder (NINE HANDS | DSP) : moteur du compresseur « classic knee »
+//  Grinder (NINE HANDS | DSP) : moteur du compresseur à genou variable
 //  Chaîne par canal (tout tourne dans le suréchantillonnage 4x) :
 //    entrée (gain INPUT, étage non linéaire dont la marge dépend du HR)
 //    -> détecteur (passe-haut 100 Hz 6 dB/oct, accentuation 6 kHz, liaison stéréo)
@@ -34,6 +34,10 @@ namespace ds
     inline double releaseSeconds (double k) { return 0.05 * std::pow (70.0, std::clamp (k, 0.0, 10.0) / 10.0); }   // 50 ms à 3,5 s
     inline double inputDb (double k)  { return 6.0 * (k - 5.0); }      // -30 à +30 dB, 5 = 0 dB
     inline double outputDb (double k) { return 5.0 * (k - 5.0); }      // -25 à +25 dB, 5 = 0 dB
+    // gain linéaire d'un potard de niveau : loi en dB, puis fermeture douce sous 1 (0 = silence complet)
+    inline double knobGain (double k, double db) { const double g = std::exp (db * 0.11512925464970229); return k >= 1.0 ? g : g * std::max (0.0, k) * std::max (0.0, k); }
+    inline double inputGain (double k)  { return knobGain (k, inputDb (k)); }
+    inline double outputGain (double k) { return knobGain (k, outputDb (k)); }
 
     // coefficient d'un lissage du 1er ordre de constante de temps t (s)
     inline double coef (double t, double fs) { return 1.0 - std::exp (-1.0 / std::max (1.0e-9, t * fs)); }
@@ -131,6 +135,8 @@ namespace ds
         double ceilT = 1;                           // plafond visé (lissé par échantillon)
         double quietLin = 0;                        // niveau linéaire sous lequel la réduction visée est nulle
         double aFade = 0;                           // fondu des commutations (10 ms)
+        double d3Even = 0;                          // harmonique 2 de DIST 3, plus présente quand le relâchement est court
+        double britDrive = 0.08;                    // grain du mode Brit, qui monte avec l'attaque
         // cibles des poids de mélange
         double wDetHp = 0, wDetBand = 0, wAudioHp = 0, wD2 = 0, wD3 = 0, wBrit = 0, wDead = 0;
 
@@ -140,6 +146,7 @@ namespace ds
             const Curve c = curveFor (p.ratio);
             slope = c.ratio <= 1.0 ? 0.0 : 1.0 - 1.0 / c.ratio;
             knee = c.knee;
+            if (p.ratio == 1) knee = 15.0 + 0.75 * (std::clamp (p.attack, 0.0, 10.0) + std::clamp (p.release, 0.0, 10.0));   // 2:1 : genou de 15 à 30 dB selon l'attaque et le relâchement
             thresh = baseThresh + c.thresh;
             // sous le début du genou (et sous le seuil Brit, 4 dB plus bas) : aucune réduction, inutile de passer en dB
             quietLin = slope <= 0.0 ? 1.0e30 : dbToGain (thresh - std::max (knee * 0.5, 0.0) - (p.brit ? 4.5 : 0.0) - 0.1);
@@ -155,6 +162,8 @@ namespace ds
             wDetHp = p.detHp ? 1 : 0; wDetBand = p.detBand ? 1 : 0; wAudioHp = p.audioHp ? 1 : 0;
             wD2 = p.dist == 1 ? 1 : 0; wD3 = p.dist == 2 ? 1 : 0;
             wBrit = p.brit ? 1 : 0; wDead = (p.link && p.deadPatch) ? 1 : 0;
+            { const double f = 1.0 - std::clamp (p.release, 0.0, 10.0) / 10.0; d3Even = 0.22 * f * f; }
+            britDrive = 0.05 + 0.025 * std::clamp (p.attack, 0.0, 10.0);
         }
     };
 
@@ -267,7 +276,7 @@ namespace ds
         }
 
         //-- après le VCA : modes audio ; err reçoit l'écart non linéaire des VCA de distorsion
-        inline double audioModes (double y, double& err)
+        inline double audioModes (double y, const Block& b, double& err)
         {
             const double h = aHp2.process (aHp1.process (y));      // le filtre tourne toujours : commutation sans clic
             y += (h - y) * wAudioHp;
@@ -276,10 +285,10 @@ namespace ds
             const double u2 = u * u, u3 = u2 * u;
             const double vClean = u + 0.012 * u2 - 0.006 * u3;     // résidu de la carte
             const double v2 = u + 0.5 * u2;                        // Dist 2 : harmonique 2 (lampe), monotone sur ]-1, 1[
-            const double v3 = fastTanh (3.2 * u) * (1.0 / 3.2);    // Dist 3 : harmonique 3 (bande)
+            const double v3 = fastTanh (3.2 * u) * (1.0 / 3.2) + b.d3Even * u2;   // Dist 3 : harmonique 3 (bande), plus un peu d'harmonique 2
             const double wc = std::max (0.0, 1.0 - wD2 - wD3);
             double v = wc * vClean + wD2 * v2 + wD3 * v3;
-            v += 0.08 * u2 * wBrit;
+            v += b.britDrive * u2 * wBrit;
             v += (0.05 * u2 + 0.03 * u3) * wDead;                  // Link sans second appareil (mono)
             const double out = dcBlock.process (v * ceil);
             const double e = (v - u) * ceil;

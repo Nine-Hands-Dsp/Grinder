@@ -2,4 +2,9 @@ build/
 build-*/
 .vs/
 .DS_Store
-docs/notice_tmp/
+JUCE/
+dist/
+docs/
+tools/manual.py
+tools/manual_body.py
+tools/fonts_notice/
