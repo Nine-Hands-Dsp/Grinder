@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Grinder VERSION 1.1.1)
+project(Grinder VERSION 1.2.0)
 
 # JUCE 8.0.15 : dossier JUCE/ à côté de ce fichier, ou -DJUCE_DIR=..., sinon archive zip (sans git)
 if(DEFINED JUCE_DIR AND EXISTS "${JUCE_DIR}/CMakeLists.txt")

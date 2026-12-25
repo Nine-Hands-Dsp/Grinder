@@ -97,7 +97,6 @@ private:
     friend int main();                         // outil de captures (tools/render)
     void timerCallback() override;
     void applySize (float scale);
-    void setScaleIndex (int idx);
     static int scaleWidth (int idx);               // largeur de la fenetre a chaque taille du menu
     void useSoftwareRenderer();
     void trackHostWindow();
@@ -146,8 +145,8 @@ private:
 
     std::unique_ptr<juce::Drawable> logo;
     juce::Image brushed;
-    wiga::WindowMinSize hostLock;
-    nhsize::SizeKeeper sizeKeeper;
+    NineHandsSize::HostLock hostLock;
+    NineHandsSize::SizeKeeper sizeKeeper;
     int lastPresetSerial = 0;
     void* lastPeer = nullptr;
     double lastRendererCheck = 0, lastPaint = 0, pendingSince = 0;

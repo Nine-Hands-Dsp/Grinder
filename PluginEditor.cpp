@@ -266,9 +266,9 @@ GrinderEditor::GrinderEditor (GrinderProcessor& p)
     powerLevel = proc.pPower->load() > 0.5f ? 1.0f : 0.0f;
 
     setResizable (true, true);
-    const int idx = nhsize::openIndex ("Grinder", proc.uiSizeIdx.load(), 3);   // taille de l'instance, sinon taille par défaut choisie
-    static const float scales[3] = { 0.6f, 0.75f, 1.0f };
-    applySize (scales[jlimit (0, 2, idx)]);
+    // taille de la fenêtre : celle choisie pour elle (enregistrée avec le projet), sinon la taille par défaut
+    sizeKeeper.open (*this, nhsize::file ("Grinder"), proc.ownSize, { { 60, scaleWidth (0) }, { 75, scaleWidth (1) }, { 100, scaleWidth (2) } },
+                     (int) std::round (kRefW * kMaxScale), [this] (int w) { applySize ((float) w / kRefW); }, NineHandsSize::SizeKeeper::byWidth);
     startTimerHz (30);
 }
 
@@ -292,12 +292,6 @@ int GrinderEditor::scaleWidth (int idx)
 {
     static const float k[3] = { 0.6f, 0.75f, 1.0f };
     return (int) std::round (kRefW * k[jlimit (0, 2, idx)]);
-}
-
-void GrinderEditor::setScaleIndex (int idx)
-{
-    static const float scales[3] = { 0.6f, 0.75f, 1.0f };
-    applySize (scales[jlimit (0, 2, idx)]);
 }
 
 void GrinderEditor::resized()
@@ -997,18 +991,7 @@ PopupMenu GrinderEditor::buildContextMenu()
     midi.addItem (251, "Clear All MIDI Assignments");
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
-    static const char* sz[3] = { "60 %", "75 %", "100 %" };
-    const int defSz = nhsize::defaultIndex ("Grinder", 3);
-    const int cur = nhsize::openIndex ("Grinder", proc.uiSizeIdx.load(), 3);
-    PopupMenu defSizes;
-    for (int i = 0; i < 3; ++i)
-    {
-        size.addItem (130 + i, String (sz[i]) + (i == defSz ? "  (Default)" : ""), true, cur == i);
-        defSizes.addItem (nhsize::idDefault + i, sz[i], true, i == defSz);
-    }
-    size.addSeparator();
-    size.addSubMenu ("Default Size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
-    m.addSubMenu ("Plugin Size", size);
+    m.addSubMenu ("Plugin Size", sizeKeeper.menu());
     for (int i = 0; i < 4; ++i) gl.addItem (140 + i, "Glow " + String ((i + 1) * 25) + " %" + (i == 3 ? "  (Default)" : ""), true, proc.glowIdx.load() == i);
     m.addSubMenu ("Glow Intensity", gl);
     return m;
@@ -1032,8 +1015,7 @@ void GrinderEditor::handleMainMenu (int r)
     else if (r >= 200 && r < 200 + kNumLearn) proc.learnParam = proc.paramIndexOf (kLearnIds[r - 200]);
     else if (r == 250) proc.learnParam = -1;
     else if (r == 251) { for (auto& x : proc.ccMap) x = -1; proc.learnParam = -1; }
-    else if (r >= 130 && r < 133) { proc.uiSizeIdx = r - 130; setScaleIndex (r - 130); }
-    else if (r >= nhsize::idDefault && r < nhsize::idDefault + 3) { nhsize::setDefaultIndex ("Grinder", r - nhsize::idDefault); proc.uiSizeIdx = -1; setScaleIndex (r - nhsize::idDefault); }
+    else if (sizeKeeper.handle (r)) {}
     else if (r >= 140 && r < 144) { proc.glowIdx = r - 140; showStatus ("Glow   " + String ((r - 139) * 25) + " %"); }
     repaint();
 }
@@ -1056,20 +1038,9 @@ void GrinderEditor::useSoftwareRenderer()
 
 void GrinderEditor::trackHostWindow()
 {
-    if (auto* peer = getPeer())
-    {
-        void* handle = peer->getNativeHandle();
-        if (handle != nullptr && ! hostLock.isAttachedTo (handle))
-        {
-            Component::SafePointer<Component> top (&peer->getComponent());
-            hostLock.attach (handle, [top] { return top != nullptr ? top->getWidth() : 0; });
-            hostLock.setMinimumSize ((int) std::round (kRefW * kDefaultScale), (int) std::round (kRefH * kDefaultScale));
-            hostLock.setMaximumSize ((int) std::round (kRefW * kMaxScale), (int) std::round (kRefH * kMaxScale));
-            hostLock.enforceNow();
-        }
-        if (getWidth() < (int) (kRefW * kDefaultScale) - 2) hostLock.enforceNow();
-    }
-    else hostLock.detach();
+    hostLock.setLimits ((int) std::round (kRefW * kDefaultScale), (int) std::round (kRefH * kDefaultScale),
+                        (int) std::round (kRefW * kMaxScale), (int) std::round (kRefH * kMaxScale));
+    hostLock.track (*this);
 }
 
 void GrinderEditor::parentHierarchyChanged() { useSoftwareRenderer(); trackHostWindow(); }
@@ -1086,7 +1057,7 @@ void GrinderEditor::timerCallback()
 {
     const double t = nowS();
     if ((void*) getPeer() != lastPeer || t - lastRendererCheck > 1.0) { useSoftwareRenderer(); trackHostWindow(); }
-    sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (nhsize::openIndex ("Grinder", proc.uiSizeIdx.load(), 3)); }, [this] (int) { setScaleIndex (nhsize::openIndex ("Grinder", proc.uiSizeIdx.load(), 3)); });
+    sizeKeeper.tick();
     if (pendingSince > 0.0 && t - pendingSince > 1.5 && isShowing())                 // chien de garde
     {
         lastPeer = nullptr; useSoftwareRenderer(); repaint(); pendingSince = 0.0;
